@@ -103,19 +103,32 @@ FROM CertRevocationRisk WHERE affected = true FACET domain SINCE 1 day ago
 
 アラート例: `SELECT uniqueCount(domain) FROM CertRevocationRisk WHERE affected = true` が 0 より大きいとき通知。
 
-## 判定基準をカスタムする
+## 判定に使う issuer（確定済み）
 
-発行者判定の正規表現は、誤判定防止のため**運用前に実際の対象証明書の issuer 文字列をサンプル取得して確定**してください（[design.md](design.md) §7）。環境変数で上書きできます:
+失効対象の JPRS 証明書は、以下4つの中間CA（IA）のいずれかで発行されています。リーフ証明書の `issuer` はこの中間CAの subject と一致します（2026-12-14 に [JPRSの公開中間CA証明書](https://jprs.jp/pubcert/service/certificate/) の subject から確認）。
+
+| 発行者 CN | 種別 | 対応する発行日 |
+|---|---|---|
+| `JPRS Domain Validation Authority - G4` | DV | 2020-07-29〜2026-06-16 |
+| `JPRS Organization Validation Authority - G4` | OV | 同上 |
+| `JPRS DV RSA CA 2024 G1` | DV | 2026-06-17 以降 |
+| `JPRS OV RSA CA 2024 G1` | OV | 同上 |
+
+いずれも `issuer.O = "Japan Registry Services Co., Ltd."`。本スキャナは **O に `Japan Registry Services`／CN に `JPRS`** が含まれるかで判定します。
+
+> ルート認証局は「SECOM Trust Systems（セコムパスポート for Web）」ですが、**SECOM はリーフ証明書の issuer には現れません**（issuer は上記のJPRS中間CA）。そのため判定に `SECOM` は使いません（使うとJPRS以外のSECOM顧客の証明書に誤反応します）。
+
+判定パターンは環境変数で上書きできます:
 
 ```bash
-export JPRS_ISSUER_PATTERNS='SECOM Trust Systems,JPRS'
+export JPRS_ISSUER_PATTERNS='Japan Registry Services,JPRS'
 ```
 
-カットオフ日時（2026-11-05 23:00 JST）と失効日時（2026-12-19 00:00 JST）は [src/config.js](src/config.js) に定義しています。
+カットオフ日時（2026-11-05 23:00 JST）、失効日時（2026-12-19 00:00 JST）、既知の中間CA CN 一覧は [src/config.js](src/config.js) に定義しています。
 
 ## 注意事項
 
-- 発行者判定パターンは暫定です。本番適用前に実証明書で確定してください。
+- 発行者判定は確定済み（上記「判定に使う issuer」）。将来 JPRS が新しい中間CA（G5 等）を追加した場合は [src/config.js](src/config.js) の `KNOWN_ISSUER_CNS` を更新してください。
 - 失効前は OCSP が `good` を返すため、事前検知は issuer + 発行日時が主軸です。失効後（12/19〜）の実障害検知は New Relic Synthetic 等との併用を推奨（設計は [design.md](design.md) 参照）。
 - ACME対応版 + ARI対応クライアントの顧客は自動更新されます。優先対応すべきは従来版／ARI非対応クライアントの顧客です。
 

@@ -11,13 +11,30 @@ const CUTOFF = new Date('2026-11-05T23:00:00+09:00');
 const REVOCATION = new Date('2026-12-19T00:00:00+09:00');
 
 /**
- * issuer を「JPRS / セコムトラストシステムズ の IA」と判定する正規表現。
+ * 失効対象 JPRS 証明書を発行する中間CA（IA）の CN。
+ * リーフ証明書の issuer.CN はこのいずれかになる。
+ * 2026-12-14 に JPRS 公開の中間CA証明書 subject から確認。
+ * https://jprs.jp/pubcert/service/certificate/
+ */
+const KNOWN_ISSUER_CNS = [
+  'JPRS Domain Validation Authority - G4', // 発行日 2020-07-29〜2026-06-16 (DV)
+  'JPRS Organization Validation Authority - G4', // 同 (OV)
+  'JPRS DV RSA CA 2024 G1', // 発行日 2026-06-17 以降 (DV)
+  'JPRS OV RSA CA 2024 G1', // 同 (OV)
+];
+
+/**
+ * issuer を「JPRS の IA（上記中間CA）」と判定する正規表現。
  *
- * 注意: これは暫定パターン。誤判定を防ぐため、運用前に実際の対象証明書の
- * issuer（O / OU / CN）文字列をサンプル取得して確定させること（design.md §7）。
+ * 確定済み（2026-12-14, JPRS公開の中間CA証明書 subject より）:
+ *   issuer.O  = "Japan Registry Services Co., Ltd."
+ *   issuer.CN = KNOWN_ISSUER_CNS のいずれか
+ * ルート認証局（SECOM Trust Systems）はリーフ証明書の issuer には現れないため、
+ * 判定に "SECOM" は使わない（使うと他のSECOM顧客の証明書に誤反応する）。
+ *
  * 環境変数 JPRS_ISSUER_PATTERNS（カンマ区切り）で上書き可能。
  */
-const DEFAULT_ISSUER_PATTERNS = [/SECOM/i, /JPRS/i, /Japan Registry/i];
+const DEFAULT_ISSUER_PATTERNS = [/Japan Registry Services/i, /\bJPRS\b/i];
 
 function loadIssuerPatterns() {
   const env = process.env.JPRS_ISSUER_PATTERNS;
@@ -32,6 +49,7 @@ function loadIssuerPatterns() {
 module.exports = {
   CUTOFF,
   REVOCATION,
+  KNOWN_ISSUER_CNS,
   DEFAULT_ISSUER_PATTERNS,
   ISSUER_PATTERNS: loadIssuerPatterns(),
 };

@@ -141,7 +141,10 @@ customer_id, checked_at
 ## 7. 制約・前提・未確定事項
 
 - [ ] 顧客ドメイン一覧の有無（スキャナ入力）
-- [ ] セコムIA / JPRS の **実際の issuer 文字列**（CN/O）→ サンプル証明書で確定が必要
+- [x] セコムIA / JPRS の **実際の issuer 文字列**（CN/O）→ 確定済み（2026-12-14, JPRS公開の中間CA証明書 subject より）
+  - `issuer.O = "Japan Registry Services Co., Ltd."`
+  - `issuer.CN` = `JPRS Domain Validation Authority - G4` / `JPRS Organization Validation Authority - G4` / `JPRS DV RSA CA 2024 G1` / `JPRS OV RSA CA 2024 G1`
+  - ルート（SECOM Trust Systems）はリーフの issuer には現れないため判定に使わない
 - [ ] New Relic のアカウント種別・Event API / Synthetic 利用可否
 - [ ] OCSP 判定を Phase A から入れるか（失効前は good のため必須ではない）
 - [ ] 通知先（Slack / メール / PagerDuty 等）
