@@ -160,7 +160,7 @@ customer_id, checked_at
 | P0 | issuer文字列の確定（サンプル取得） | 誤判定防止 |
 | P1 | New Relic Event API 投入＋ダッシュボード | 可視化・共有 |
 | P1 | NRQLアラート（affected>0 / 期限接近） | 入れ替え漏れ通知 |
-| P2 | OCSP判定・Phase B監視 | 失効後の実障害検知 |
+| P2 | OCSP判定・Phase B監視 | 失効後の実障害検知（実装済み: `--ocsp`、純NodeでRFC6960） |
 | P2 | Synthetic モニター（重要ドメイン） | 保険 |
 
 ---

@@ -31,7 +31,8 @@ function fetchCertificate(host, port, timeoutMs) {
         ALPNProtocols: ['http/1.1'],
       },
       () => {
-        const cert = socket.getPeerCertificate(false);
+        // detailed=true: raw(DER) / issuerCertificate(チェーン) / infoAccess(OCSP URL) を得る
+        const cert = socket.getPeerCertificate(true);
         const authorized = socket.authorized;
         const authorizationError = socket.authorizationError
           ? String(socket.authorizationError)

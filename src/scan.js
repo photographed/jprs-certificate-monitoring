@@ -15,6 +15,7 @@ const path = require('path');
 
 const { fetchCertificate } = require('./check-cert');
 const { assess } = require('./assess');
+const { checkRevocation } = require('./ocsp');
 const { REVOCATION } = require('./config');
 
 function printHelp() {
@@ -30,7 +31,9 @@ jprs-cert-scan — JPRS/セコム証明書 失効対象チェック
       --timeout <ms>     1接続のタイムアウト (既定 8000)
       --json <file>      結果を JSON で出力
       --csv <file>       結果を CSV で出力
-      --affected-only    影響ありのみ標準出力に表示
+      --affected-only    影響あり/失効済みのみ標準出力に表示
+      --ocsp             OCSPで失効状態(good/revoked/unknown)を確認
+                         (失効後(12/19〜)の実失効検知に有効)
       --send-newrelic    結果を New Relic Event API に投入
                          (NEW_RELIC_ACCOUNT_ID / NEW_RELIC_INSERT_KEY が必要)
   -h, --help             このヘルプ
@@ -50,6 +53,7 @@ function parseArgs(argv) {
     csv: null,
     affectedOnly: false,
     sendNewRelic: false,
+    ocsp: false,
     domains: [],
   };
   for (let i = 0; i < argv.length; i++) {
@@ -77,6 +81,9 @@ function parseArgs(argv) {
         break;
       case '--affected-only':
         opts.affectedOnly = true;
+        break;
+      case '--ocsp':
+        opts.ocsp = true;
         break;
       case '--send-newrelic':
         opts.sendNewRelic = true;
@@ -136,7 +143,8 @@ function toCsv(records) {
   const cols = [
     'domain', 'port', 'customer_id', 'plan', 'status', 'affected',
     'issuer_o', 'issuer_cn', 'serial', 'valid_from', 'valid_to',
-    'hours_until_revocation', 'tls_authorized', 'tls_error', 'reason', 'checked_at',
+    'hours_until_revocation', 'ocsp_status', 'ocsp_revocation_time',
+    'ocsp_revocation_reason', 'tls_authorized', 'tls_error', 'reason', 'checked_at',
   ];
   const esc = (v) => {
     const s = v === null || v === undefined ? '' : String(v);
@@ -148,7 +156,9 @@ function toCsv(records) {
 }
 
 function printTable(records, affectedOnly) {
-  const rows = affectedOnly ? records.filter((r) => r.affected) : records;
+  const rows = affectedOnly
+    ? records.filter((r) => r.affected || r.status === 'revoked')
+    : records;
   const isTty = process.stdout.isTTY;
   const red = (s) => (isTty ? `\x1b[31m${s}\x1b[0m` : s);
   const yellow = (s) => (isTty ? `\x1b[33m${s}\x1b[0m` : s);
@@ -156,13 +166,15 @@ function printTable(records, affectedOnly) {
 
   for (const r of rows) {
     let tag;
-    if (r.status === 'affected') tag = red('[失効対象]');
+    if (r.status === 'revoked') tag = red('[失効済み]');
+    else if (r.status === 'affected') tag = red('[失効対象]');
     else if (r.status === 'error') tag = yellow('[エラー]  ');
     else tag = green('[対象外]  ');
+    const ocsp = r.ocsp_status ? ` ocsp=${r.ocsp_status}` : '';
     const extra =
       r.status === 'error'
         ? r.reason
-        : `issuer=${r.issuer_o || '-'} / from=${r.valid_from || '-'} — ${r.reason}`;
+        : `issuer=${r.issuer_o || '-'} / from=${r.valid_from || '-'}${ocsp} — ${r.reason}`;
     console.log(`${tag} ${r.domain}:${r.port}  ${extra}`);
   }
 }
@@ -191,15 +203,30 @@ async function main() {
 
   const records = await runPool(entries, opts.concurrency, async (entry) => {
     const probe = await fetchCertificate(entry.domain, entry.port, opts.timeout);
-    return assess(entry, probe, now);
+    const record = assess(entry, probe, now);
+    if (opts.ocsp && !record.tls_error) {
+      const o = await checkRevocation(probe.cert, opts.timeout);
+      Object.assign(record, o);
+      if (o.ocsp_status === 'revoked') {
+        record.status = 'revoked';
+        record.revoked = true;
+        record.reason =
+          `失効確認(OCSP revoked` +
+          (o.ocsp_revocation_time ? `, time=${o.ocsp_revocation_time}` : '') +
+          (o.ocsp_revocation_reason ? `, reason=${o.ocsp_revocation_reason}` : '') +
+          `)`;
+      }
+    }
+    return record;
   });
 
   printTable(records, opts.affectedOnly);
 
   const affected = records.filter((r) => r.affected);
+  const revoked = records.filter((r) => r.status === 'revoked');
   const errors = records.filter((r) => r.status === 'error');
   console.error(
-    `\n集計: 失効対象 ${affected.length} / エラー ${errors.length} / 全 ${records.length} 件`
+    `\n集計: 失効対象 ${affected.length} / 失効済み ${revoked.length} / エラー ${errors.length} / 全 ${records.length} 件`
   );
 
   if (opts.json) {

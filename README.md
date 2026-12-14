@@ -48,7 +48,8 @@ node src/scan.js -h
 | `--timeout <ms>` | 1接続のタイムアウト | 8000 |
 | `--json <file>` | 結果を JSON 出力 | - |
 | `--csv <file>` | 結果を CSV 出力 | - |
-| `--affected-only` | 影響ありのみ標準出力に表示 | off |
+| `--affected-only` | 影響あり/失効済みのみ標準出力に表示 | off |
+| `--ocsp` | OCSPで失効状態(good/revoked/unknown)を確認 | off |
 | `--send-newrelic` | 結果を New Relic Event API に投入 | off |
 
 引数で渡したドメインと `--input` の内容は両方チェックされます。
@@ -70,11 +71,14 @@ www.example.co.jp,,CUST-002,ACME(ARI非対応),優先対応
 |---|---|
 | `domain`, `port`, `customer_id`, `plan` | 入力 |
 | `status` | `affected` / `ok` / `error` |
+| `status` | `affected`(失効対象) / `revoked`(失効済み) / `ok` / `error` |
 | `affected` | 失効対象なら `true` |
 | `issuer_o`, `issuer_cn` | 証明書の発行者 |
 | `serial` | シリアル番号 |
 | `valid_from`, `valid_to` | 有効期間（JST） |
 | `hours_until_revocation` | 失効(2026-12-19 0:00 JST)までの残り時間 |
+| `ocsp_status` | `--ocsp`時: `good` / `revoked` / `unknown` |
+| `ocsp_revocation_time`, `ocsp_revocation_reason` | 失効済みの場合の失効日時・理由 |
 | `tls_authorized`, `tls_error` | TLS検証結果・接続エラー |
 | `reason` | 判定理由 |
 
@@ -102,6 +106,29 @@ FROM CertRevocationRisk WHERE affected = true FACET domain SINCE 1 day ago
 ```
 
 アラート例: `SELECT uniqueCount(domain) FROM CertRevocationRisk WHERE affected = true` が 0 より大きいとき通知。
+
+## OCSP 失効確認（Phase B）
+
+`--ocsp` を付けると、証明書の AIA に記載された OCSP レスポンダへ直接問い合わせ、実際の失効状態を確認します。**失効実施後（2026-12-19〜）の実失効検知**に有効です。
+
+```bash
+node src/scan.js -i domains.csv --ocsp --json out.json
+```
+
+- 発行者証明書は TLS ハンドシェイクのチェーンから取得するため、別途用意は不要です。
+- 結果は `ocsp_status` に `good` / `revoked` / `unknown` で入ります。`revoked` の場合は `status=revoked` となり `ocsp_revocation_time` / `ocsp_revocation_reason` も記録します。
+- OCSP リクエスト生成・レスポンス解析は純 Node（`crypto` + 最小 ASN.1）で実装しており、**依存パッケージは不要**です。
+
+New Relic と併用する場合の NRQL 例:
+
+```sql
+-- 失効済み(OCSP revoked)の検知
+SELECT uniqueCount(domain) FROM CertRevocationRisk WHERE ocspStatus = 'revoked' SINCE 1 hour ago
+```
+
+> **制限事項**
+> - OCSP レスポンダの署名検証は行いません（トランスポートとレスポンダを信頼）。監視目的では十分ですが、検証が必要な用途では別途対応してください。
+> - 業界的に OCSP は縮小傾向で、証明書に OCSP URL が無い／チェーンに発行者証明書が含まれない場合は `unknown` になります（CRL 併用は未実装）。
 
 ## 判定に使う issuer（確定済み）
 
@@ -136,9 +163,11 @@ export JPRS_ISSUER_PATTERNS='Japan Registry Services,JPRS'
 
 ```
 src/
-  config.js       判定定数（カットオフ/失効日時/issuerパターン）
-  check-cert.js   TLS接続して証明書を取得
+  config.js       判定定数（カットオフ/失効日時/issuerパターン/既知の中間CA）
+  check-cert.js   TLS接続して証明書を取得（チェーン・生DER・OCSP URL含む）
   assess.js       失効対象判定
+  asn1.js         最小 DER エンコード/デコード（OCSP用）
+  ocsp.js         OCSP 失効確認（RFC 6960、依存なし）
   newrelic.js     New Relic Event API 投入
   scan.js         CLI エントリ
 domains.example.csv  入力サンプル
