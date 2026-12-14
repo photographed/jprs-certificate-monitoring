@@ -1,1 +1,133 @@
 # jprs-certificate-monitoring
+
+JPRS／セコムトラストシステムズ のサーバー証明書シリアル番号インシデント（**2026-12-19 一斉失効**）で、**失効対象の証明書を使っている顧客ドメインを先回りで洗い出す**ためのスキャナです。
+
+- 失効対象の判定: **発行者が JPRS/セコムIA** かつ **発行日時(`notBefore`)が 2026-11-05 23:00 JST より前** かつ **現在有効**
+- Node.js 組み込みモジュールのみ（**依存パッケージなし**）。`npm install` 不要。
+- そのまま顧客向けの一次案内に使え、New Relic に投入すればダッシュボード／アラート化できます。
+- 背景と全体設計は [design.md](design.md) を参照。
+
+> ⚠️ これは「有効期限切れ」ではなく「失効（revocation）」の検知です。一般的なSSL期限監視では事前に引っかからないため、issuer と発行日時で判定します。
+
+## 必要環境
+
+- Node.js 16 以上（開発確認は v24）
+
+## 使い方
+
+ドメインを直接指定:
+
+```bash
+node src/scan.js example.jp www.example.co.jp
+```
+
+一覧ファイルから（CSV/テキスト）:
+
+```bash
+node src/scan.js -i domains.csv --json out.json --csv out.csv
+```
+
+影響ありのみ表示:
+
+```bash
+node src/scan.js -i domains.csv --affected-only
+```
+
+ヘルプ:
+
+```bash
+node src/scan.js -h
+```
+
+### オプション
+
+| オプション | 説明 | 既定 |
+|---|---|---|
+| `-i, --input <file>` | ドメイン一覧ファイル（CSV/テキスト） | - |
+| `--concurrency <n>` | 同時接続数 | 10 |
+| `--timeout <ms>` | 1接続のタイムアウト | 8000 |
+| `--json <file>` | 結果を JSON 出力 | - |
+| `--csv <file>` | 結果を CSV 出力 | - |
+| `--affected-only` | 影響ありのみ標準出力に表示 | off |
+| `--send-newrelic` | 結果を New Relic Event API に投入 | off |
+
+引数で渡したドメインと `--input` の内容は両方チェックされます。
+
+## 入力ファイル形式
+
+列は `domain,port,customer_id,plan,note`。`port` は省略可（既定 443）、`#` 始まりの行と空行は無視、先頭の `domain,...` ヘッダ行は任意です。サンプルは [domains.example.csv](domains.example.csv)。
+
+```csv
+example.jp,443,CUST-001,従来版,
+www.example.co.jp,,CUST-002,ACME(ARI非対応),優先対応
+```
+
+## 出力
+
+標準出力に判定サマリ（`[失効対象]` / `[対象外]` / `[エラー]`）、`--json` / `--csv` でレコードを保存します。主なフィールド:
+
+| フィールド | 意味 |
+|---|---|
+| `domain`, `port`, `customer_id`, `plan` | 入力 |
+| `status` | `affected` / `ok` / `error` |
+| `affected` | 失効対象なら `true` |
+| `issuer_o`, `issuer_cn` | 証明書の発行者 |
+| `serial` | シリアル番号 |
+| `valid_from`, `valid_to` | 有効期間（JST） |
+| `hours_until_revocation` | 失効(2026-12-19 0:00 JST)までの残り時間 |
+| `tls_authorized`, `tls_error` | TLS検証結果・接続エラー |
+| `reason` | 判定理由 |
+
+失効対象が1件以上あってもプロセスは正常終了します（CSV/JSONで一覧を確認してください）。
+
+## New Relic 連携
+
+結果を Event API に投入してダッシュボード／NRQLアラート化できます（イベントタイプ `CertRevocationRisk`）。
+
+```bash
+export NEW_RELIC_ACCOUNT_ID=xxxxxxx
+export NEW_RELIC_INSERT_KEY=NRII-xxxxxxxx
+export NEW_RELIC_REGION=us        # or eu
+node src/scan.js -i domains.csv --send-newrelic
+```
+
+NRQL 例:
+
+```sql
+-- 影響ありドメイン数
+SELECT uniqueCount(domain) FROM CertRevocationRisk WHERE affected = true SINCE 1 hour ago
+-- 影響あり一覧
+SELECT latest(customerId), latest(validFrom), latest(hoursUntilRevocation)
+FROM CertRevocationRisk WHERE affected = true FACET domain SINCE 1 day ago
+```
+
+アラート例: `SELECT uniqueCount(domain) FROM CertRevocationRisk WHERE affected = true` が 0 より大きいとき通知。
+
+## 判定基準をカスタムする
+
+発行者判定の正規表現は、誤判定防止のため**運用前に実際の対象証明書の issuer 文字列をサンプル取得して確定**してください（[design.md](design.md) §7）。環境変数で上書きできます:
+
+```bash
+export JPRS_ISSUER_PATTERNS='SECOM Trust Systems,JPRS'
+```
+
+カットオフ日時（2026-11-05 23:00 JST）と失効日時（2026-12-19 00:00 JST）は [src/config.js](src/config.js) に定義しています。
+
+## 注意事項
+
+- 発行者判定パターンは暫定です。本番適用前に実証明書で確定してください。
+- 失効前は OCSP が `good` を返すため、事前検知は issuer + 発行日時が主軸です。失効後（12/19〜）の実障害検知は New Relic Synthetic 等との併用を推奨（設計は [design.md](design.md) 参照）。
+- ACME対応版 + ARI対応クライアントの顧客は自動更新されます。優先対応すべきは従来版／ARI非対応クライアントの顧客です。
+
+## 構成
+
+```
+src/
+  config.js       判定定数（カットオフ/失効日時/issuerパターン）
+  check-cert.js   TLS接続して証明書を取得
+  assess.js       失効対象判定
+  newrelic.js     New Relic Event API 投入
+  scan.js         CLI エントリ
+domains.example.csv  入力サンプル
+design.md            背景と全体設計
+```

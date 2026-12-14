@@ -1,0 +1,9 @@
+# 顧客ドメイン一覧（例）
+# 列: domain,port,customer_id,plan,note
+# - port は省略可（既定 443）
+# - '#' 始まりの行と空行は無視
+# - 先頭の "domain,..." ヘッダ行は任意（あってもよい）
+domain,port,customer_id,plan,note
+example.jp,443,CUST-001,従来版,
+www.example.co.jp,,CUST-002,ACME(ARI非対応),優先対応
+test.example.ne.jp,443,CUST-003,ACME(ARI対応),自動更新想定

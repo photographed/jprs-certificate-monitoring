@@ -1,0 +1,15 @@
+{
+  "name": "jprs-certificate-monitoring",
+  "version": "0.1.0",
+  "description": "Detect TLS certificates affected by the JPRS/SECOM serial-number revocation incident (revocation 2026-12-19).",
+  "bin": {
+    "jprs-cert-scan": "src/scan.js"
+  },
+  "scripts": {
+    "scan": "node src/scan.js"
+  },
+  "engines": {
+    "node": ">=16"
+  },
+  "private": true
+}
